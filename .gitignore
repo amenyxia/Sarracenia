@@ -29,3 +29,6 @@ bin
 
 .gocache
 .gomodcache
+
+dashboard/node_modules
+example/data/dashboard
