@@ -27,8 +27,8 @@ type ServerConfig struct {
 	MarkovDatabasePath  string        `json:"markov_database_path"`
 	AuthDatabasePath    string        `json:"auth_database_path"`
 	StatsDatabasePath   string        `json:"stats_database_path"`
-	DashboardTmplPath   string        `json:"dashboard_tmpl_path"`
-	DashboardStaticPath string        `json:"dashboard_static_path"`
+	DashboardPath       string        `json:"dashboard_path"`
+	BlacklistStatusCode int           `json:"blacklist_status_code"`
 	EnabledTemplates    []string      `json:"enabled_templates"`
 	TarpitConfig        *TarpitConfig `json:"tarpit_config"`
 	StatsConfig         *StatsConfig  `json:"stats_config"`
@@ -52,6 +52,7 @@ type StatsConfig struct {
 	SyncIntervalSec     int `json:"sync_interval_sec"`
 	ForgetThreshold     int `json:"forget_threshold"`
 	ForgetDelayHours    int `json:"forget_delay_hours"`
+	MaxUniqueIPs        int `json:"max_unique_ips"`
 	MaxUserAgentBytes   int `json:"max_user_agent_bytes"`
 	MaxUniqueUserAgents int `json:"max_unique_user_agents"`
 }
@@ -90,8 +91,8 @@ func DefaultServerConfig() *ServerConfig {
 		MarkovDatabasePath:  "./data/sarracenia_markov.db?_journal_mode=WAL&_busy_timeout=5000",
 		AuthDatabasePath:    "./data/sarracenia_auth.db?_journal_mode=WAL&_busy_timeout=5000",
 		StatsDatabasePath:   "./data/sarracenia_stats.db?_journal_mode=WAL&_busy_timeout=5000",
-		DashboardTmplPath:   "./data/dashboard/templates/",
-		DashboardStaticPath: "./data/dashboard/static/",
+		DashboardPath:       "./data/dashboard/",
+		BlacklistStatusCode: 404,
 		EnabledTemplates:    []string{"page.tmpl.html"},
 		TarpitConfig: &TarpitConfig{
 			EnableDripFeed:    false,
@@ -113,6 +114,7 @@ func DefaultServerConfig() *ServerConfig {
 			SyncIntervalSec:     30,
 			ForgetThreshold:     10,
 			ForgetDelayHours:    24,
+			MaxUniqueIPs:        10000,
 			MaxUserAgentBytes:   512,
 			MaxUniqueUserAgents: 1000,
 		},

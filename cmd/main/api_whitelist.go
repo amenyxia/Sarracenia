@@ -142,8 +142,8 @@ func (a *WhitelistAPI) handleWhitelist(listType string) http.HandlerFunc {
 
 // getList retrieves all entries for a given whitelist type.
 func (a *WhitelistAPI) getList(w http.ResponseWriter, r *http.Request, listType string) {
-	if !hasScope(r, "whitelist:read") {
-		respondWithError(w, http.StatusForbidden, "Forbidden: requires 'whitelist:read' scope")
+	if !hasScope(r, "access:read") {
+		respondWithError(w, http.StatusForbidden, "Forbidden: requires 'access:read' scope")
 		return
 	}
 
@@ -172,8 +172,8 @@ func (a *WhitelistAPI) getList(w http.ResponseWriter, r *http.Request, listType 
 
 // addToList adds a new value to the specified whitelist.
 func (a *WhitelistAPI) addToList(w http.ResponseWriter, r *http.Request, listType string) {
-	if !hasScope(r, "whitelist:write") {
-		respondWithError(w, http.StatusForbidden, "Forbidden: requires 'whitelist:write' scope")
+	if !hasScope(r, "access:write") {
+		respondWithError(w, http.StatusForbidden, "Forbidden: requires 'access:write' scope")
 		return
 	}
 
@@ -208,8 +208,8 @@ func (a *WhitelistAPI) addToList(w http.ResponseWriter, r *http.Request, listTyp
 
 // removeFromList removes a value from the specified whitelist.
 func (a *WhitelistAPI) removeFromList(w http.ResponseWriter, r *http.Request, listType string) {
-	if !hasScope(r, "whitelist:write") {
-		respondWithError(w, http.StatusForbidden, "Forbidden: requires 'whitelist:write' scope")
+	if !hasScope(r, "access:write") {
+		respondWithError(w, http.StatusForbidden, "Forbidden: requires 'access:write' scope")
 		return
 	}
 

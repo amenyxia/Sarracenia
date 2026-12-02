@@ -8,8 +8,8 @@
     "markov_database_path": "./data/sarracenia_markov.db?_journal_mode=WAL\u0026_busy_timeout=5000",
     "auth_database_path": "./data/sarracenia_auth.db?_journal_mode=WAL\u0026_busy_timeout=5000",
     "stats_database_path": "./data/sarracenia_stats.db?_journal_mode=WAL\u0026_busy_timeout=5000",
-    "dashboard_tmpl_path": "./data/dashboard/templates/",
-    "dashboard_static_path": "./data/dashboard/static/",
+    "dashboard_path": "./data/dashboard/",
+    "blacklist_status_code": 404,
     "enabled_templates": [
       "page.tmpl.html"
     ],
@@ -33,6 +33,7 @@
       "sync_interval_sec": 30,
       "forget_threshold": 10,
       "forget_delay_hours": 24,
+      "max_unique_ips": 10000,
       "max_user_agent_bytes": 512,
       "max_unique_user_agents": 1000
     },
@@ -81,27 +82,37 @@
     "ua_hit_rate_factor": 5,
     "max_threat": 1000,
     "fallback_level": 0,
-    "stages": {
-      "stage_1": {
+    "stages": [
+      {
         "enabled": true,
-        "threshold": 0
+        "threshold": 0,
+        "auto_blacklist_ip": false,
+        "auto_blacklist_ua": false
       },
-      "stage_2": {
+      {
         "enabled": false,
-        "threshold": 25
+        "threshold": 25,
+        "auto_blacklist_ip": false,
+        "auto_blacklist_ua": false
       },
-      "stage_3": {
+      {
         "enabled": false,
-        "threshold": 50
+        "threshold": 50,
+        "auto_blacklist_ip": false,
+        "auto_blacklist_ua": false
       },
-      "stage_4": {
+      {
         "enabled": false,
-        "threshold": 75
+        "threshold": 75,
+        "auto_blacklist_ip": false,
+        "auto_blacklist_ua": false
       },
-      "stage_5": {
+      {
         "enabled": false,
-        "threshold": 100
+        "threshold": 100,
+        "auto_blacklist_ip": false,
+        "auto_blacklist_ua": false
       }
-    }
+    ]
   }
 }

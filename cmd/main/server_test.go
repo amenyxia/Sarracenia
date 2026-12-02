@@ -1,9 +1,13 @@
 package main
 
 import (
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/amenyxia/Sarracenia/pkg/templating"
@@ -123,5 +127,60 @@ func TestGetClientIP(t *testing.T) {
 				t.Errorf("getClientIP() = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestSetupDashboardStaticHTML(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<!doctype html><h1>Static Dashboard</h1>"), 0644); err != nil {
+		t.Fatalf("write index.html failed: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "assets"), 0755); err != nil {
+		t.Fatalf("mkdir assets failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "assets", "app.js"), []byte("console.log('ok');"), 0644); err != nil {
+		t.Fatalf("write app.js failed: %v", err)
+	}
+
+	s := &Server{
+		apiMux: http.NewServeMux(),
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	if err := s.setupDashboard(dir); err != nil {
+		t.Fatalf("setupDashboard failed: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	s.apiMux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Static Dashboard") {
+		t.Errorf("GET / = %d %q, want 200 with Static Dashboard", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	s.apiMux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/app.js", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "console.log") {
+		t.Errorf("GET /assets/app.js = %d %q, want 200 with js body", rec.Code, rec.Body.String())
+	}
+}
+
+func TestSetupDashboardGoHTMLFallback(t *testing.T) {
+	dir := t.TempDir()
+	tmpl := `{{define "index.gohtml"}}<h1>Template Dashboard</h1>{{end}}`
+	if err := os.WriteFile(filepath.Join(dir, "index.gohtml"), []byte(tmpl), 0644); err != nil {
+		t.Fatalf("write index.gohtml failed: %v", err)
+	}
+
+	s := &Server{
+		apiMux: http.NewServeMux(),
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	if err := s.setupDashboard(dir); err != nil {
+		t.Fatalf("setupDashboard failed: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	s.apiMux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Template Dashboard") {
+		t.Errorf("GET / = %d %q, want 200 with Template Dashboard", rec.Code, rec.Body.String())
 	}
 }

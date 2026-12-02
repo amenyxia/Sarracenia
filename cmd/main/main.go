@@ -108,6 +108,9 @@ func run(actionChan chan string) (string, error) {
 	if err = setupWhitelistSchema(authDB); err != nil {
 		logger.Error("Failed to setup whitelist schema", "error", err)
 	}
+	if err = setupBlacklistSchema(authDB); err != nil {
+		logger.Error("Failed to setup blacklist schema", "error", err)
+	}
 
 	apiHttpServer := &http.Server{
 		Addr:              activeConfig.Server.ApiAddr,
@@ -163,6 +166,9 @@ func run(actionChan chan string) (string, error) {
 		logger.Error("Tarpit server shutdown failed", "error", err)
 	}
 	logger.Info("HTTP servers stopped.")
+
+	logger.Info("Flushing stats to database.")
+	server.statsAPI.Close()
 
 	logger.Info("Closing database connections.")
 	if err = markovDB.Close(); err != nil {

@@ -7,17 +7,10 @@ import (
 
 // StageConfig defines the parameters for a single Threat stage.
 type StageConfig struct {
-	Enabled   bool `json:"enabled"`
-	Threshold int  `json:"threshold"`
-}
-
-// ThreatStages holds the configuration for the 5 discrete Threat stages.
-type ThreatStages struct {
-	Stage0 StageConfig `json:"stage_1"`
-	Stage1 StageConfig `json:"stage_2"`
-	Stage2 StageConfig `json:"stage_3"`
-	Stage3 StageConfig `json:"stage_4"`
-	Stage4 StageConfig `json:"stage_5"`
+	Enabled         bool `json:"enabled"`
+	Threshold       int  `json:"threshold"`
+	AutoBlacklistIP bool `json:"auto_blacklist_ip"`
+	AutoBlacklistUA bool `json:"auto_blacklist_ua"`
 }
 
 // ThreatConfig holds all parameters for calculating the Threat score.
@@ -44,12 +37,12 @@ type ThreatConfig struct {
 	// MaxThreat is the absolute ceiling for the Threat score to prevent runaway values.
 	MaxThreat int `json:"max_threat"`
 
-	// FallbackLevel is the default Threat level (0-4) to use if an incoming
+	// FallbackLevel is the default Threat stage index to use if an incoming
 	// request's score does not meet any enabled stage thresholds.
 	FallbackLevel int `json:"fallback_level"`
 
-	// Stages defines the score thresholds for each of the 5 Threat levels.
-	Stages ThreatStages `json:"stages"`
+	// Stages defines the ordered list of Threat stages (stage index 0, 1, 2, ...).
+	Stages []StageConfig `json:"stages"`
 }
 
 // DefaultThreatConfig returns a new ThreatConfig with the Threat system disabled by default.
@@ -62,20 +55,20 @@ func DefaultThreatConfig() *ThreatConfig {
 		UAHitRateFactor: 5.0,
 		MaxThreat:       1000,
 		FallbackLevel:   0, // Default to the least aggressive level.
-		Stages: ThreatStages{
+		Stages: []StageConfig{
 			// Stage 0 is always enabled with a threshold of 0.
-			Stage0: StageConfig{Enabled: true, Threshold: 0},
-			// Subsequent stages are disabled by default, effectively disabling the Threat system
-			Stage1: StageConfig{Enabled: false, Threshold: 25},
-			Stage2: StageConfig{Enabled: false, Threshold: 50},
-			Stage3: StageConfig{Enabled: false, Threshold: 75},
-			Stage4: StageConfig{Enabled: false, Threshold: 100},
+			{Enabled: true, Threshold: 0},
+			// Subsequent stages are disabled by default, effectively disabling escalation.
+			{Enabled: false, Threshold: 25},
+			{Enabled: false, Threshold: 50},
+			{Enabled: false, Threshold: 75},
+			{Enabled: false, Threshold: 100},
 		},
 	}
 }
 
 // ThreatCalculator is responsible for turning request metrics into a quantifiable
-// Threat score and level.
+// Threat score and stage.
 type ThreatCalculator struct {
 	config *ThreatConfig
 	logger *slog.Logger
@@ -126,29 +119,28 @@ func (c *ThreatCalculator) GetThreatLevel(metrics *RequestMetrics) int {
 	return finalScore
 }
 
-// GetStage maps a raw threat level to a discrete stage from 0-4.
-// It iterates from the highest stage (4) to the lowest, respecting the Enabled
-// flag for each stage. If no enabled stage threshold is met, it returns the
-// configured FallbackLevel.
+// GetStage maps a raw threat level to a discrete stage index (0 .. len(Stages)-1).
+// It iterates from the highest configured stage downwards, respecting each stage's Enabled flag.
+// If no enabled stage threshold is met, it returns the clamped FallbackLevel.
 func (c *ThreatCalculator) GetStage(threatLevel int) int {
-	// Create a temporary slice for easy iteration from highest to lowest level.
-	stages := []StageConfig{
-		c.config.Stages.Stage4, // Level 4
-		c.config.Stages.Stage3, // Level 3
-		c.config.Stages.Stage2, // Level 2
-		c.config.Stages.Stage1, // Level 1
-		c.config.Stages.Stage0, // Level 0
+	stages := c.config.Stages
+	if len(stages) == 0 {
+		return max(0, c.config.FallbackLevel)
 	}
 
-	// Check from the most aggressive stage downwards.
-	for i, stage := range stages {
-		level := 4 - i // Calculate the corresponding level (4, 3, 2, 1, 0)
-		if stage.Enabled && threatLevel >= stage.Threshold {
-			return level // Return the highest applicable level.
+	for i := len(stages) - 1; i >= 0; i-- {
+		if stages[i].Enabled && threatLevel >= stages[i].Threshold {
+			return i
 		}
 	}
 
-	// If no enabled stages were matched, return the fallback.
-	// We clamp the value to ensure it's always within the valid 0-4 range.
-	return max(0, min(c.config.FallbackLevel, 4))
+	return max(0, min(c.config.FallbackLevel, len(stages)-1))
+}
+
+// GetStageConfig returns the StageConfig for a given stage index, if it exists.
+func (c *ThreatCalculator) GetStageConfig(stage int) (StageConfig, bool) {
+	if stage < 0 || stage >= len(c.config.Stages) {
+		return StageConfig{}, false
+	}
+	return c.config.Stages[stage], true
 }

@@ -63,3 +63,28 @@ func TestLogRotationKeepsBackups(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+func TestLoadConfigIgnoresLegacyDashboardFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	legacy := `{
+  "server_config": {
+    "server_addr": ":8080",
+    "dashboard_tmpl_path": "./data/dashboard/templates/",
+    "dashboard_static_path": "./data/dashboard/static/"
+  }
+}`
+	if err := os.WriteFile(path, []byte(legacy), 0644); err != nil {
+		t.Fatalf("write config failed: %v", err)
+	}
+
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig failed: %v", err)
+	}
+	if cfg.Server.ServerAddr != ":8080" {
+		t.Errorf("ServerAddr = %q, want :8080", cfg.Server.ServerAddr)
+	}
+	if cfg.Server.DashboardPath != "./data/dashboard/" {
+		t.Errorf("DashboardPath = %q, want ./data/dashboard/", cfg.Server.DashboardPath)
+	}
+}

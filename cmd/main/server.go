@@ -9,6 +9,7 @@ import (
 	"math/rand"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -32,12 +33,14 @@ type Server struct {
 	tm                *templating.TemplateManager
 	tc                *ThreatCalculator
 	wlc               *WhitelistCache
+	blc               *BlacklistCache
 	authAPI           *AuthAPI
 	templateAPI       *TemplateAPI
 	markovAPI         *MarkovAPI
 	statsAPI          *StatsAPI
 	serverAPI         *ServerAPI
 	whitelistAPI      *WhitelistAPI
+	blacklistAPI      *BlacklistAPI
 	tarpitMux         *http.ServeMux
 	apiMux            *http.ServeMux
 	dashboardTemplate *template.Template
@@ -69,6 +72,12 @@ func NewServer(cm *ConfigManager, logger *slog.Logger, markovDB *sql.DB, authDB 
 		return nil, fmt.Errorf("failed to load whitelist from db: %w", err)
 	}
 
+	blc := NewBlacklistCache()
+	err = blc.LoadFromDB(authDB)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load blacklist from db: %w", err)
+	}
+
 	// api initialization
 	authAPI := NewAuthAPI(authDB, logger)
 	templateAPI := NewTemplateAPI(tm, tc, logger)
@@ -76,6 +85,7 @@ func NewServer(cm *ConfigManager, logger *slog.Logger, markovDB *sql.DB, authDB 
 	statsAPI := NewStatsAPI(statsDB, logger)
 	serverAPI := NewServerAPI(cm, actionChan, tm, logger)
 	whitelistAPI := NewWhitelistAPI(authDB, logger, wlc)
+	blacklistAPI := NewBlacklistAPI(authDB, logger, blc)
 
 	// initialize the stats cache with configuration
 	if err = statsAPI.InitializeCache(config.Server.StatsConfig); err != nil {
@@ -93,12 +103,14 @@ func NewServer(cm *ConfigManager, logger *slog.Logger, markovDB *sql.DB, authDB 
 		tc:           tc,
 		mg:           mg,
 		wlc:          wlc,
+		blc:          blc,
 		authAPI:      authAPI,
 		templateAPI:  templateAPI,
 		markovAPI:    markovAPI,
 		statsAPI:     statsAPI,
 		serverAPI:    serverAPI,
 		whitelistAPI: whitelistAPI,
+		blacklistAPI: blacklistAPI,
 		tarpitMux:    http.NewServeMux(),
 		apiMux:       http.NewServeMux(),
 	}
@@ -111,6 +123,7 @@ func NewServer(cm *ConfigManager, logger *slog.Logger, markovDB *sql.DB, authDB 
 	server.statsAPI.RegisterRoutes(apiMux)
 	server.serverAPI.RegisterRoutes(apiMux)
 	server.whitelistAPI.RegisterRoutes(apiMux)
+	server.blacklistAPI.RegisterRoutes(apiMux)
 
 	// Make sure api functions must pass through authentication first
 	authedAPI := server.authAPI.Authenticate(apiMux)
@@ -119,19 +132,49 @@ func NewServer(cm *ConfigManager, logger *slog.Logger, markovDB *sql.DB, authDB 
 
 	server.apiMux.Handle("/api/", authedAPI)
 
-	staticFs := http.FileServer(http.Dir(config.Server.DashboardStaticPath))
-	server.apiMux.Handle("/static/", http.StripPrefix("/static/", staticFs))
-
-	server.dashboardTemplate, err = template.ParseGlob(filepath.Join(config.Server.DashboardTmplPath, "*.gohtml"))
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse dashboard template: %w", err)
+	if err = server.setupDashboard(config.Server.DashboardPath); err != nil {
+		return nil, err
 	}
 
-	server.apiMux.HandleFunc("/", server.handleDashboard)
 	server.tarpitMux.HandleFunc("/favicon.ico", handleFavicon)
 	server.tarpitMux.HandleFunc("/", server.handleTarpit)
 
 	return server, nil
+}
+
+// setupDashboard mounts the dashboard UI from dashboardPath.
+// If index.html is present, the directory is served statically; otherwise it falls back to parsing *.gohtml templates.
+func (s *Server) setupDashboard(dashboardPath string) error {
+	indexPath := filepath.Join(dashboardPath, "index.html")
+	if info, err := os.Stat(indexPath); err == nil && !info.IsDir() {
+		s.apiMux.Handle("/", http.FileServer(http.Dir(dashboardPath)))
+		return nil
+	}
+
+	tmplGlob := filepath.Join(dashboardPath, "*.gohtml")
+	matches, _ := filepath.Glob(tmplGlob)
+	if len(matches) == 0 {
+		tmplGlob = filepath.Join(dashboardPath, "templates", "*.gohtml")
+		matches, _ = filepath.Glob(tmplGlob)
+	}
+	if len(matches) == 0 {
+		return fmt.Errorf("failed to find index.html or *.gohtml templates in %s", dashboardPath)
+	}
+
+	tmpl, err := template.ParseGlob(tmplGlob)
+	if err != nil {
+		return fmt.Errorf("failed to parse dashboard template: %w", err)
+	}
+	s.dashboardTemplate = tmpl
+
+	staticDir := filepath.Join(dashboardPath, "static")
+	if info, err := os.Stat(staticDir); err != nil || !info.IsDir() {
+		staticDir = dashboardPath
+	}
+	staticFs := http.FileServer(http.Dir(staticDir))
+	s.apiMux.Handle("/static/", http.StripPrefix("/static/", staticFs))
+	s.apiMux.HandleFunc("/", s.handleDashboard)
+	return nil
 }
 
 // handleDashboard is the dedicated handler for rendering the main dashboard page.
@@ -149,24 +192,64 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleTarpit(w http.ResponseWriter, r *http.Request) {
 	ipAddr := s.getClientIP(r)
-	if s.wlc.IsWhitelisted(ipAddr, r.UserAgent()) {
-		s.logger.Debug("Request from whitelisted client, serving 404.", "remote_addr", ipAddr, "user_agent", r.UserAgent())
+	ua := r.UserAgent()
+	if s.wlc.IsWhitelisted(ipAddr, ua) {
+		s.logger.Debug("Request from whitelisted client, serving 404.", "remote_addr", ipAddr, "user_agent", ua)
 		http.NotFound(w, r)
 		return
 	}
+
+	config := s.cm.Get()
+	if s.blc != nil && s.blc.IsBlacklisted(ipAddr, ua) {
+		code := config.Server.BlacklistStatusCode
+		if code < 100 || code > 599 {
+			code = http.StatusNotFound
+		}
+		s.logger.Warn("Blocked blacklisted client", "remote_addr", ipAddr, "user_agent", ua, "status", code)
+		http.Error(w, http.StatusText(code), code)
+		return
+	}
+
 	metrics, err := s.statsAPI.LogAndGetMetrics(r, ipAddr)
 	if err != nil {
 		s.logger.Warn("Failed to log and get metrics, proceeding with default threat assessment", "error", err)
 		metrics = &RequestMetrics{
 			IPAddress: ipAddr,
-			UserAgent: r.UserAgent(),
+			UserAgent: ua,
 			// Everything else default (0)
 		}
 	}
 	threatLevel := s.tc.GetThreatLevel(metrics)
 	threatState := s.tc.GetStage(threatLevel)
 
-	config := s.cm.Get()
+	if stageCfg, ok := s.tc.GetStageConfig(threatState); ok && s.blacklistAPI != nil {
+		autoBlacklisted := false
+		if stageCfg.AutoBlacklistIP && ipAddr != "" {
+			if err := s.blacklistAPI.AddEntry("ip", ipAddr); err != nil {
+				s.logger.Error("Failed to auto-blacklist IP", "remote_addr", ipAddr, "error", err)
+			} else {
+				s.logger.Warn("Auto-blacklisted client IP", "remote_addr", ipAddr, "Threat_level", threatLevel, "Threat_state", threatState)
+				autoBlacklisted = true
+			}
+		}
+		if stageCfg.AutoBlacklistUA && ua != "" {
+			if err := s.blacklistAPI.AddEntry("user_agent", ua); err != nil {
+				s.logger.Error("Failed to auto-blacklist User Agent", "remote_addr", ipAddr, "user_agent", ua, "error", err)
+			} else {
+				s.logger.Warn("Auto-blacklisted client User Agent", "remote_addr", ipAddr, "user_agent", ua, "Threat_level", threatLevel, "Threat_state", threatState)
+				autoBlacklisted = true
+			}
+		}
+		if autoBlacklisted {
+			code := config.Server.BlacklistStatusCode
+			if code < 100 || code > 599 {
+				code = http.StatusNotFound
+			}
+			http.Error(w, http.StatusText(code), code)
+			return
+		}
+	}
+
 	enabledTemplates := config.Server.EnabledTemplates
 	tarpitConfig := *config.Server.TarpitConfig
 
