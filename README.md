@@ -1,9 +1,8 @@
 <div align="center">
-<img src="icon.svg" width=128 height=128 alt="Logo">
-<h1>Sarracenia</h1>
+
+<h1><img src="icon.svg" height="44" align="absmiddle" alt="Sarracenia">&nbsp; Sarracenia</h1>
 
 [![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-[![Go Report Card](https://goreportcard.com/badge/github.com/amenyxia/Sarracenia)](https://goreportcard.com/report/github.com/amenyxia/Sarracenia)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/amenyxia/Sarracenia)](https://golang.org)
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/amenyxia/Sarracenia)](https://github.com/amenyxia/Sarracenia/releases/latest)
 [![Docker Image](https://img.shields.io/badge/ghcr.io-amenyxia/sarracenia-blue?logo=docker)](https://github.com/amenyxia/Sarracenia/pkgs/container/sarracenia)
@@ -48,13 +47,13 @@ Contributions are welcome!
 
 1. Download the latest binary for your OS from
    the [Releases Page](https://github.com/amenyxia/Sarracenia/releases/latest).
-2. Download the Source code archive (zip/tar.gz) from the same release.
-3. Extract the archive and copy the `example` directory contents to your working folder:
+2. Download `example.zip` from the same release.
+3. Extract `example.zip` into your working folder alongside the binary:
    ```
    /your/app/dir/
    ├── sarracenia              # The binary
-   ├── config.json             # From example/config.json
-   └── data/                   # From example/data/
+   ├── config.json             # From example.zip
+   └── data/                   # From example.zip (includes built dashboard)
    ```
 4. Run the binary:
     * Linux/macOS: `./sarracenia`
@@ -79,13 +78,14 @@ services:
 
 ### 3. From Source
 
-**Prerequisites:** Go 1.24+
+**Prerequisites:** Go 1.24+, Node.js 22+ (for building the example dashboard)
 
 ```sh
 git clone https://github.com/amenyxia/Sarracenia.git
 cd Sarracenia
-go build -o sarracenia ./cmd/main
-./sarracenia
+npm --prefix dashboard ci && npm --prefix dashboard run build
+go build -o example/sarracenia ./cmd/main
+cd example && ./sarracenia
 ```
 
 ---
@@ -137,11 +137,11 @@ Configuration is managed via `config.json`.
 | `trusted_proxies`       | List of CIDRs or IPs to trust for `CF-Connecting-IP`, `X-Real-IP`, and `X-Forwarded-For` headers. | `[]`                                                               |
 | `data_dir`              | Base directory for data files.                                                                    | `./data`                                                           |
 | `markov_database_path`  | Path to the Markov chain database.                                                                | `./data/sarracenia_markov.db?_journal_mode=WAL&_busy_timeout=5000` |
-| `auth_database_path`    | Path to the Auth/Whitelist database.                                                              | `./data/sarracenia_auth.db?_journal_mode=WAL&_busy_timeout=5000`   |
-| `stats_database_path`   | Path to the Statistics database.                                                                  | `./data/sarracenia_stats.db?_journal_mode=WAL&_busy_timeout=5000`  |
-| `dashboard_tmpl_path`   | Path to dashboard templates.                                                                      | `./data/dashboard/templates/`                                      |
-| `dashboard_static_path` | Path to dashboard static assets.                                                                  | `./data/dashboard/static/`                                         |
-| `enabled_templates`     | List of templates enabled for random selection.                                                   | `["page.tmpl.html"]`                                               |
+| `auth_database_path`    | Path to the Auth, Whitelist, and Blacklist database.                                              | `./data/sarracenia_auth.db?_journal_mode=WAL&_busy_timeout=5000`   |
+| `stats_database_path`  | Path to the Statistics database.                                                                   | `./data/sarracenia_stats.db?_journal_mode=WAL&_busy_timeout=5000`  |
+| `dashboard_path`       | Path to the dashboard directory. Serves statically if `index.html` exists; otherwise parses `*.gohtml`. | `./data/dashboard/`                                                |
+| `blacklist_status_code` | HTTP status code returned immediately to blacklisted clients (`100`–`599`).                       | `404`                                                              |
+| `enabled_templates`    | List of templates enabled for random selection.                                                    | `["page.tmpl.html"]`                                               |
 
 ### Tarpit Configuration (`tarpit_config`)
 
@@ -162,9 +162,10 @@ Controls the behavior of the tarpit response mechanism.
 
 | Key                      | Description                                                                                                 | Default |
 |:-------------------------|:------------------------------------------------------------------------------------------------------------|:--------|
-| `sync_interval_sec`      | Frequency of flushing stats from memory to disk.                                                            | `30`    |
-| `forget_threshold`       | Minimum hits required to retain an IP record.                                                               | `10`    |
-| `forget_delay_hours`     | Time without activity before a record is pruned.                                                            | `24`    |
+| `sync_interval_sec`      | Frequency of flushing modified stats from memory to disk. Also flushed on shutdown/restart.                 | `30`    |
+| `forget_threshold`       | Minimum hits required to retain an IP or user-agent record past `forget_delay_hours`. `0` disables.         | `10`    |
+| `forget_delay_hours`     | Time without activity before a record below `forget_threshold` is pruned.                                   | `24`    |
+| `max_unique_ips`         | Keeps at most this many distinct IPs; oldest by `last_seen` are dropped on each sync. `0` disables.         | `10000` |
 | `max_user_agent_bytes`   | Truncates user-agent strings to this many bytes. `0` disables.                                              | `512`   |
 | `max_unique_user_agents` | Keeps at most this many distinct user agents; oldest by `last_seen` are dropped on each sync. `0` disables. | `1000`  |
 
@@ -221,19 +222,34 @@ Configures the heuristic threat assessment system.
 | `ua_hit_factor`      | Score added per User Agent hit.                 | `0.5`   |
 | `ip_hit_rate_factor` | Multiplier for IP hit rate (hits/min).          | `10.0`  |
 | `ua_hit_rate_factor` | Multiplier for UA hit rate (hits/min).          | `5.0`   |
-| `max_threat`         | Maximum possible threat score.                  | `1000`  |
-| `fallback_level`     | Default threat stage (0-4) if no threshold met. | `0`     |
+| `max_threat`         | Maximum possible threat score.                         | `1000`  |
+| `fallback_level`     | Default threat stage index if no threshold is met.     | `0`     |
 
-**Threat Stages:**
-Stages define thresholds for triggering increasingly aggressive tarpit templates.
+**Threat Stages (`stages`):**
+`stages` is an ordered, variable-length array of stage objects (indexed `0, 1, ...`). On each request, Sarracenia
+evaluates every enabled stage and selects the highest stage whose `threshold` is reached. If the matched stage has
+`auto_blacklist_ip` or `auto_blacklist_ua` enabled, the offending IP address or User-Agent is immediately added to the
+blacklist and the request is short-circuited with `blacklist_status_code`.
 
-| Stage     | Enabled | Threshold |
-|:----------|:--------|:----------|
-| `stage_1` | `True`  | `0`       |
-| `stage_2` | `False` | `25`      |
-| `stage_3` | `False` | `50`      |
-| `stage_4` | `False` | `75`      |
-| `stage_5` | `False` | `100`     |
+| Field               | Description                                                                   | Default |
+|:--------------------|:------------------------------------------------------------------------------|:--------|
+| `enabled`           | Whether this stage is active during evaluation.                               | `false` |
+| `threshold`         | Minimum threat score required to trigger this stage.                          | `0`     |
+| `auto_blacklist_ip` | Automatically add the client's IP to the blacklist when this stage triggers.  | `false` |
+| `auto_blacklist_ua` | Automatically add the client's User-Agent to the blacklist on trigger.        | `false` |
+
+---
+
+## Fail2Ban Integration
+
+Sarracenia emits structured `WARN` log lines whenever a blacklisted client is blocked or a client is auto-blacklisted
+by a threat stage. Example Fail2Ban filter and jail definitions are provided in [`example/fail2ban/`](./example/fail2ban/):
+
+* `example/fail2ban/filter.d/sarracenia.conf` — matches Sarracenia blacklist and auto-blacklist log events.
+* `example/fail2ban/jail.d/sarracenia.local` — sample jail pointing at Sarracenia's log file.
+
+Copy both files into `/etc/fail2ban/`, adjust `logpath` and `port` in `sarracenia.local` to match your setup, and
+reload Fail2Ban.
 
 ---
 
@@ -250,7 +266,7 @@ All endpoints require the `sarr-auth` header containing a valid API key.
 |:---------|:----------------------|:--------------|:---------------------------------------------------|
 | `GET`    | `/api/auth/me`        | *Any*         | Validates current session.                         |
 | `GET`    | `/api/auth/keys`      | `auth:manage` | Lists API keys.                                    |
-| `POST`   | `/api/auth/keys`      | `auth:manage` | Creates a new key. **First key is always Master.** |
+| `POST`   | `/api/auth/keys`      | `auth:manage` | Creates a new key.               |
 | `DELETE` | `/api/auth/keys/{id}` | `auth:manage` | Deletes a key.                                     |
 
 ### Markov Models (`/api/markov`)
@@ -284,12 +300,12 @@ lock errors.
 
 ### Statistics (`/api/stats`)
 
-| Method   | Endpoint                     | Scope            | Description               |
-|:---------|:-----------------------------|:-----------------|:--------------------------|
-| `GET`    | `/api/stats/summary`         | `stats:read`     | Global request summary.   |
-| `GET`    | `/api/stats/top_ips`         | `stats:read`     | Top 100 IPs by hit count. |
-| `GET`    | `/api/stats/top_user_agents` | `stats:read`     | Top 100 User Agents.      |
-| `DELETE` | `/api/stats/all`             | `server:control` | **Reset all statistics.** |
+| Method   | Endpoint                     | Scope            | Description                                                                                                             |
+|:---------|:-----------------------------|:-----------------|:------------------------------------------------------------------------------------------------------------------------|
+| `GET`    | `/api/stats/summary`         | `stats:read`     | Global request summary and active client counts (supports `?active_within=<sec>`, default `600`).                       |
+| `GET`    | `/api/stats/top_ips`         | `stats:read`     | IP stats list (supports `sort`, `dir`, `q`, `active_within`, `limit`, `offset`; returns total count in `X-Total-Count`). |
+| `GET`    | `/api/stats/top_user_agents` | `stats:read`     | User Agent stats list (supports `sort`, `dir`, `q`, `active_within`, `limit`, `offset`; returns `X-Total-Count`).       |
+| `DELETE` | `/api/stats/all`             | `server:control` | **Reset all statistics.**                                                                                               |
 
 ### Templates (`/api/templates`)
 
@@ -303,16 +319,26 @@ lock errors.
 | `POST`   | `/api/templates/test`    | `templates:read`  | Test template syntax.       |
 | `GET`    | `/api/templates/preview` | `templates:read`  | Render template preview.    |
 
-### Whitelist (`/api/whitelist`)
+### Access Lists (`/api/whitelist`, `/api/blacklist`)
 
-| Method   | Endpoint                   | Scope             | Description                       |
-|:---------|:---------------------------|:------------------|:----------------------------------|
-| `GET`    | `/api/whitelist/ip`        | `whitelist:read`  | List whitelisted IPs.             |
-| `POST`   | `/api/whitelist/ip`        | `whitelist:write` | Add IP to whitelist.              |
-| `DELETE` | `/api/whitelist/ip`        | `whitelist:write` | Remove IP from whitelist.         |
-| `GET`    | `/api/whitelist/useragent` | `whitelist:read`  | List whitelisted User Agents.     |
-| `POST`   | `/api/whitelist/useragent` | `whitelist:write` | Add User Agent to whitelist.      |
-| `DELETE` | `/api/whitelist/useragent` | `whitelist:write` | Remove User Agent from whitelist. |
+Both Whitelist and Blacklist share the `access:read` and `access:write` scopes. Whitelisted clients bypass the tarpit
+with a standard `404`; blacklisted clients are cut off immediately before stats recording or tarpit generation using
+`server_config.blacklist_status_code` (default `404`).
+
+| Method   | Endpoint                   | Scope          | Description                       |
+|:---------|:---------------------------|:---------------|:----------------------------------|
+| `GET`    | `/api/whitelist/ip`        | `access:read`  | List whitelisted IPs.             |
+| `POST`   | `/api/whitelist/ip`        | `access:write` | Add IP to whitelist.              |
+| `DELETE` | `/api/whitelist/ip`        | `access:write` | Remove IP from whitelist.         |
+| `GET`    | `/api/whitelist/useragent` | `access:read`  | List whitelisted User Agents.     |
+| `POST`   | `/api/whitelist/useragent` | `access:write` | Add User Agent to whitelist.      |
+| `DELETE` | `/api/whitelist/useragent` | `access:write` | Remove User Agent from whitelist. |
+| `GET`    | `/api/blacklist/ip`        | `access:read`  | List blacklisted IPs.             |
+| `POST`   | `/api/blacklist/ip`        | `access:write` | Add IP to blacklist.              |
+| `DELETE` | `/api/blacklist/ip`        | `access:write` | Remove IP from blacklist.         |
+| `GET`    | `/api/blacklist/useragent` | `access:read`  | List blacklisted User Agents.     |
+| `POST`   | `/api/blacklist/useragent` | `access:write` | Add User Agent to blacklist.      |
+| `DELETE` | `/api/blacklist/useragent` | `access:write` | Remove User Agent from blacklist. |
 
 ---
 
