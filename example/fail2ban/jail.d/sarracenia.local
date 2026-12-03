@@ -1,0 +1,11 @@
+# Example Fail2ban jail for Sarracenia
+# Copy to /etc/fail2ban/jail.d/sarracenia.local and adjust logpath to match logs_config.filename.
+
+[sarracenia]
+enabled  = true
+filter   = sarracenia
+logpath  = /path/to/sarracenia/logs
+maxretry = 3
+findtime = 10m
+bantime  = 24h
+port     = http,https,7277
