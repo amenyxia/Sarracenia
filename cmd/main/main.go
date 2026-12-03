@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -23,6 +24,11 @@ var (
 )
 
 func main() {
+	var configFlag string
+	flag.StringVar(&configFlag, "config", "", "Path to config.json (overrides SARR_CONFIG_PATH)")
+	flag.Parse()
+	configPath := resolveConfigPath(configFlag)
+
 	// The base logger is purely to log startup and startup errors,
 	// as the logger rotation config cannot be loaded at this point.
 	baseLogger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -39,7 +45,7 @@ func main() {
 
 	for {
 		cleanupOldTempFiles(baseLogger)
-		action, err := run(actionChan)
+		action, err := run(actionChan, configPath)
 		if err != nil {
 			baseLogger.Error("An error occurred during server run, shutting down.", "error", err)
 			break
@@ -57,9 +63,13 @@ func main() {
 }
 
 // run is the main loop that hosts both servers, and returns whenever the server is shutdown or restarted
-func run(actionChan chan string) (string, error) {
+func run(actionChan chan string, configPath string) (string, error) {
+	cfgMigRes, err := migrateConfigFile(configPath)
+	if err != nil {
+		return "", fmt.Errorf("failed to migrate config file: %w", err)
+	}
 
-	cm, err := NewConfigManager("./config.json")
+	cm, err := NewConfigManager(configPath)
 	if err != nil {
 		return "", fmt.Errorf("failed to initialize config manager: %w", err)
 	}
@@ -80,8 +90,17 @@ func run(actionChan chan string) (string, error) {
 	}
 	logWriter := activeConfig.Server.LogsConfig.getLogger()
 	logger := slog.New(slog.NewTextHandler(logWriter, &slog.HandlerOptions{Level: logLevel}))
-	logger.Info("Starting server cycle...")
+	logger.Info("Starting server cycle...", "config_path", configPath)
 	cm.SetLogger(logger)
+
+	if len(cfgMigRes.Changes) > 0 {
+		for _, change := range cfgMigRes.Changes {
+			logger.Info("Applied config migration", "change", change)
+		}
+		if cfgMigRes.BackupPath != "" {
+			logger.Info("Saved pre-migration config backup", "path", cfgMigRes.BackupPath)
+		}
+	}
 
 	markovDB, err := initDB(activeConfig.Server.MarkovDatabasePath)
 	if err != nil {
@@ -96,20 +115,62 @@ func run(actionChan chan string) (string, error) {
 		return "", fmt.Errorf("failed to initialize stats database: %w", err)
 	}
 
+	markovFresh, err := isFreshDB(markovDB)
+	if err != nil {
+		return "", fmt.Errorf("failed to inspect markov database: %w", err)
+	}
+	authFresh, err := isFreshDB(authDB)
+	if err != nil {
+		return "", fmt.Errorf("failed to inspect auth database: %w", err)
+	}
+	statsFresh, err := isFreshDB(statsDB)
+	if err != nil {
+		return "", fmt.Errorf("failed to inspect stats database: %w", err)
+	}
+
+	if !markovFresh {
+		if err = migrateOrStampDB(logger, markovDB, "Markov DB", false, currentMarkovDBVersion, markovDBMigrations); err != nil {
+			return "", err
+		}
+	}
 	if err = markov.SetupSchema(markovDB); err != nil {
 		logger.Error("Failed to setup markov schema", "error", err)
+	} else if markovFresh {
+		if err = migrateOrStampDB(logger, markovDB, "Markov DB", true, currentMarkovDBVersion, markovDBMigrations); err != nil {
+			return "", err
+		}
+	}
+
+	if !authFresh {
+		if err = migrateOrStampDB(logger, authDB, "Auth DB", false, currentAuthDBVersion, authDBMigrations); err != nil {
+			return "", err
+		}
 	}
 	if err = setupAuthSchema(authDB); err != nil {
 		logger.Error("Failed to setup auth schema", "error", err)
-	}
-	if err = setupStatsSchema(statsDB); err != nil {
-		logger.Error("Failed to setup stats schema", "error", err)
 	}
 	if err = setupWhitelistSchema(authDB); err != nil {
 		logger.Error("Failed to setup whitelist schema", "error", err)
 	}
 	if err = setupBlacklistSchema(authDB); err != nil {
 		logger.Error("Failed to setup blacklist schema", "error", err)
+	} else if authFresh {
+		if err = migrateOrStampDB(logger, authDB, "Auth DB", true, currentAuthDBVersion, authDBMigrations); err != nil {
+			return "", err
+		}
+	}
+
+	if !statsFresh {
+		if err = migrateOrStampDB(logger, statsDB, "Stats DB", false, currentStatsDBVersion, statsDBMigrations); err != nil {
+			return "", err
+		}
+	}
+	if err = setupStatsSchema(statsDB); err != nil {
+		logger.Error("Failed to setup stats schema", "error", err)
+	} else if statsFresh {
+		if err = migrateOrStampDB(logger, statsDB, "Stats DB", true, currentStatsDBVersion, statsDBMigrations); err != nil {
+			return "", err
+		}
 	}
 
 	apiHttpServer := &http.Server{

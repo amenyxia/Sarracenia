@@ -85,6 +85,7 @@ export type JsonValue =
   | { [key: string]: JsonValue };
 
 export interface AppConfig {
+  config_version?: number;
   server_config: Record<string, JsonValue>;
   template_config: Record<string, JsonValue>;
   threat_config: Record<string, JsonValue>;

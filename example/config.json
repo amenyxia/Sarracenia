@@ -1,4 +1,5 @@
 {
+  "config_version": 1,
   "server_config": {
     "server_addr": ":7277",
     "api_addr": ":7278",

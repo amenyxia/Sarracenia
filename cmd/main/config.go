@@ -73,11 +73,32 @@ type LogsConfig struct {
 	FileMode           os.FileMode   `json:"file_mode"`
 }
 
+// currentConfigVersion is the latest config.json schema version.
+// Config files without a config_version field are treated as version 0.
+const currentConfigVersion = 1
+
+const (
+	defaultConfigPath = "./config.json"
+	configPathEnvVar  = "SARR_CONFIG_PATH"
+)
+
+// resolveConfigPath returns the config file path using CLI flag > env var > default.
+func resolveConfigPath(flagPath string) string {
+	if p := strings.TrimSpace(flagPath); p != "" {
+		return p
+	}
+	if p := strings.TrimSpace(os.Getenv(configPathEnvVar)); p != "" {
+		return p
+	}
+	return defaultConfigPath
+}
+
 // Config is the top-level configuration struct that aggregates all other configs.
 type Config struct {
-	Server    *ServerConfig              `json:"server_config"`
-	Templates *templating.TemplateConfig `json:"template_config"`
-	Threat    *ThreatConfig              `json:"threat_config"`
+	ConfigVersion int                        `json:"config_version"`
+	Server        *ServerConfig              `json:"server_config"`
+	Templates     *templating.TemplateConfig `json:"template_config"`
+	Threat        *ThreatConfig              `json:"threat_config"`
 }
 
 // DefaultServerConfig creates a server configuration with default values.
@@ -140,9 +161,10 @@ func DefaultServerConfig() *ServerConfig {
 func LoadConfig(path string) (*Config, error) {
 	// Initialize with default configurations
 	config := &Config{
-		Server:    DefaultServerConfig(),
-		Templates: templating.DefaultConfig(),
-		Threat:    DefaultThreatConfig(),
+		ConfigVersion: currentConfigVersion,
+		Server:        DefaultServerConfig(),
+		Templates:     templating.DefaultConfig(),
+		Threat:        DefaultThreatConfig(),
 	}
 
 	file, err := os.ReadFile(path)
@@ -163,6 +185,9 @@ func LoadConfig(path string) (*Config, error) {
 		// For other errors (e.g., permission denied), return the error.
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
+
+	// Reset ConfigVersion to 0 before unmarshaling so missing config_version is detected as version 0.
+	config.ConfigVersion = 0
 
 	// Unmarshal the JSON from the file into the config struct.
 	if err = json.Unmarshal(file, &config); err != nil {
@@ -242,6 +267,10 @@ func (cm *ConfigManager) Update(newConfig Config) error {
 			_ = cm.tm.Refresh()
 			return fmt.Errorf("template configuration rejected: %w", err)
 		}
+	}
+
+	if newConfig.ConfigVersion == 0 {
+		newConfig.ConfigVersion = currentConfigVersion
 	}
 
 	*cm.config = newConfig

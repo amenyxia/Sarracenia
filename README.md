@@ -88,6 +88,13 @@ go build -o example/sarracenia ./cmd/main
 cd example && ./sarracenia
 ```
 
+#### Upgrading an Existing Installation
+
+Sarracenia tracks schema versions independently for `config.json` (via top-level `config_version`, treating
+unversioned configs as `0`) and each SQLite database (via SQLite's built-in `PRAGMA user_version`). On startup,
+Sarracenia automatically applies any pending config and database migrations in order, logs each change, and writes a
+`config.json.bak` backup whenever `config.json` is updated.
+
 ---
 
 ## Testing
@@ -125,7 +132,9 @@ go test ./cmd/main/ -run TestGetClientIP
 
 ## Configuration
 
-Configuration is managed via `config.json`.
+Configuration is managed via `config.json` (versioned by top-level `config_version`). By default Sarracenia loads
+`./config.json`, which can be overridden via the `-config <path>` flag or the `SARR_CONFIG_PATH` environment variable
+(precedence: `-config` flag > `SARR_CONFIG_PATH` > `./config.json`).
 
 ### Server Configuration (`server_config`)
 
